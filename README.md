@@ -49,12 +49,18 @@ scripts (replayed on every invocation, exactly like Lima), and automatic
 
 ## Install
 
-1. Install WSL2 (once), then reboot:
+1. Install WSL2 (once):
 
    ```powershell
    wsl --install --no-distribution
    wsl --update
    ```
+
+   > ⚠️ **Reboot Windows now, before continuing.** WSL is enabled as a Windows
+   > feature and does **not** work until you reboot. Skipping this is the most
+   > common setup failure: `agent-vm setup` will appear to succeed but then fail
+   > with `WSL_E_DISTRO_NOT_FOUND`, because the distro can't register until WSL
+   > is active.
 
 2. Clone this repo somewhere, e.g. `~\tools\agent-vm-windows`:
 
@@ -62,13 +68,30 @@ scripts (replayed on every invocation, exactly like Lima), and automatic
    git clone https://github.com/skelz0r/agent-vm-windows $HOME\tools\agent-vm-windows
    ```
 
-3. Dot-source the script from your PowerShell profile:
+3. Allow locally-created scripts to run (once, current user only — no admin
+   needed):
 
    ```powershell
+   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+   ```
+
+   Windows ships with PowerShell script execution disabled by default, which
+   blocks the profile from dot-sourcing `agent-vm.ps1`. `RemoteSigned` enables
+   local scripts (like your profile) while still blocking unsigned scripts
+   downloaded from the internet.
+
+4. Dot-source the script from your PowerShell profile. The profile file often
+   does not exist yet on a fresh machine — create it first if needed:
+
+   ```powershell
+   if (!(Test-Path $PROFILE)) { New-Item -Path $PROFILE -ItemType File -Force }
    notepad $PROFILE
    # add this line:
    . "$HOME\tools\agent-vm-windows\agent-vm.ps1"
    ```
+
+   > The `Test-Path` guard matters: `New-Item -Force` on an **existing** profile
+   > would overwrite it and wipe your current setup.
 
    Open a new terminal, then:
 
@@ -78,6 +101,11 @@ scripts (replayed on every invocation, exactly like Lima), and automatic
 
    This creates the `agent-vm` distro, provisions it (Docker, Node 24, mise,
    Claude, Codex, gh, Chromium…), and restarts it to activate systemd.
+
+   > ⚠️ **If `agent-vm setup` tells you to reboot, reboot and run it again.**
+   > The first time WSL is enabled on a machine, distro registration is deferred
+   > until a reboot — this is expected, just run `agent-vm setup` once more
+   > afterwards.
 
 ## Usage
 

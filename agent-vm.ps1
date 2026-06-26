@@ -65,7 +65,8 @@ function script:Invoke-AgentVmRuntime {
     $proj = Join-Path $CwdWin ".agent-vm.runtime.sh"
     if (Test-Path -LiteralPath $proj) {
         Write-Host "Running project runtime setup..."
-        Get-Content -Raw -LiteralPath $proj | & wsl.exe -d $script:AgentVmDistro --cd $CwdWin -- zsh -l | Out-Host
+        $body = (Get-Content -Raw -LiteralPath $proj) -replace "`r`n", "`n"
+        $body | & wsl.exe -d $script:AgentVmDistro --cd $CwdWin -- zsh -l | Out-Host
     }
 }
 
@@ -127,6 +128,14 @@ function script:New-AgentVmDistro {
         Write-Error "Failed to create the distro. Try 'wsl --update', or use the wsl --import fallback (README.md)."
         return $false
     }
+    # `wsl --install` can report success but defer the work: when WSL itself was
+    # just enabled it asks for a reboot, and the distro is not registered yet.
+    # Verify before provisioning, otherwise the next step fails with the opaque
+    # WSL_E_DISTRO_NOT_FOUND instead of an actionable message.
+    if (-not (script:Test-AgentVmDistroExists)) {
+        Write-Warning "WSL reported success but '$($script:AgentVmDistro)' is not registered yet. Windows needs to reboot to finish enabling WSL. Reboot, then run 'agent-vm setup' again."
+        return $false
+    }
     return $true
 }
 
@@ -137,9 +146,17 @@ function script:Invoke-AgentVmProvision {
         return $false
     }
     Write-Host "Provisioning the distro (this takes a while the first time)..."
-    # Run as root so the script can create the 'agent' user, enable systemd and
-    # install packages without an interactive sudo password.
-    Get-Content -Raw -LiteralPath $setup | & wsl.exe -d $script:AgentVmDistro -u root -- bash -l | Out-Host
+    # Read and run the script *inside* the distro as root, stripping CR with tr.
+    # Feeding it over PowerShell's stdin is unreliable on Windows: Git checks the
+    # script out as CRLF, and PowerShell also appends its own CRLF terminator,
+    # leaving stray \r that break bash ($'\r': command not found). Reading the
+    # file directly in WSL and running it through `tr -d '\r'` avoids both.
+    $setupWsl = (& wsl.exe -d $script:AgentVmDistro -u root wslpath -u "$setup" 2>$null | Select-Object -First 1)
+    if (-not $setupWsl) {
+        Write-Error "Could not resolve the WSL path for setup-wsl2.sh."
+        return $false
+    }
+    & wsl.exe -d $script:AgentVmDistro -u root -- bash -lc "tr -d '\r' < '$($setupWsl.Trim())' | bash -l" | Out-Host
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Provisioning failed."
         return $false
@@ -282,7 +299,7 @@ function agent-vm {
         "status" {
             Write-Host "agent-vm distro: $($script:AgentVmDistro)"
             if (script:Test-AgentVmDistroExists) { & wsl.exe -l -v | Select-String -SimpleMatch $script:AgentVmDistro }
-            else { Write-Host "(not created — run 'agent-vm setup')" }
+            else { Write-Host "(not created - run 'agent-vm setup')" }
         }
         { $_ -in @("help","--help","-h") } { script:Show-AgentVmHelp }
         default {
